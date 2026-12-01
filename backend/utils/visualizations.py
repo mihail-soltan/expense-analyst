@@ -53,6 +53,7 @@ class Visualizer:
     
     def plot_monthly_spending_breakdown_by_category(self):
         monthly_spending_breakdown_by_category_df = self.convert_to_df(self.monthly_spending_breakdown_by_category, ["month", "category", "total_spending"])
+        monthly_spending_breakdown_by_category_df['total_spending'] = pd.to_numeric(monthly_spending_breakdown_by_category_df['total_spending'])
         ax = monthly_spending_breakdown_by_category_df.pivot(index='month', columns='category', values='total_spending').plot(kind='bar', stacked=True).legend(bbox_to_anchor=(1.5, 1))
         fig = ax.get_figure()
         path = "figures/monthly_spending_breakdown_by_category.png"
@@ -65,6 +66,7 @@ class Visualizer:
         ax.grid()
         fig.autofmt_xdate()
         overall_category_expense_proportions_df = self.convert_to_df(self.overall_category_expense_proportions, ["category", "total_spending", "percentage"])
+        overall_category_expense_proportions_df['total_spending'] = pd.to_numeric(overall_category_expense_proportions_df['total_spending'])
         plt.pie(overall_category_expense_proportions_df['total_spending'], labels=overall_category_expense_proportions_df['category'], autopct='%1.1f%%')
         path="figures/overall_category_expense_proportions.png"
         fig.savefig(path, format="png", bbox_inches="tight")

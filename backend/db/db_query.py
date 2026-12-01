@@ -1,6 +1,10 @@
 from dataclasses import dataclass
-from backend.db.db_init import get_pg_connection, get_sqlite_connection
-from backend.services.rag_helper import LLMCallRecord
+from db.db_init import get_pg_connection, get_sqlite_connection
+from services.rag_helper import LLMCallRecord
+import logging
+from psycopg import Error
+
+logger = logging.getLogger(__name__)
 
 @dataclass
 class Stats:
@@ -25,156 +29,154 @@ def row_to_record(row):
     )
 
 ###### Expense stats
-def get_monthly_total_spending_trend():
-    conn = get_sqlite_connection()
-    cur = conn.cursor()
-    try:
-        cur.execute(
-            """
+async def get_monthly_total_spending_trend(conn):
+    async with conn.cursor() as cur:
+        try:
+            await cur.execute(
+                """
+                WITH formatted_expenses AS 
+                    (SELECT amount, 
+				    to_char(date, 'YYYY-mm') AS formatted_date 
+                    FROM expenses
+                    WHERE deleted_at IS NULL) 
+                SELECT formatted_date AS month, ROUND(SUM(amount), 2) AS total_spending FROM formatted_expenses 
+                GROUP BY month
+                ORDER BY month;
+                """
+            )
+            rows = await cur.fetchall()
+            return rows
+        except Error:
+            logger.exception("Failed to fetch monthly total spending trend")
+            raise
+
+async def get_weekly_total_spending_trend(conn):
+    async with conn.cursor() as cur:
+        try:
+            await cur.execute("""
             WITH formatted_expenses AS 
             (SELECT amount, 
-                SUBSTR(purchase_date, -4) || '-' || 
-                SUBSTR('0' || SUBSTR(purchase_date, 1, INSTR(purchase_date, '/') - 1), -2) || '-' || 
-                SUBSTR('0' || SUBSTR(purchase_date, INSTR(purchase_date, '/') + 1, INSTR(SUBSTR(purchase_date, INSTR(purchase_date, '/') + 1), '/') - 1), -2) AS formatted_date FROM expenses) 
-            SELECT strftime('%Y-%m', formatted_date) AS month, ROUND(SUM(amount), 2) AS total_spending FROM formatted_expenses 
-            GROUP BY month
-            ORDER BY month;
-            """
-        )
-        rows = cur.fetchall()
-        return rows
-    finally:
-        conn.close()
-
-def get_weekly_total_spending_trend():
-    conn = get_sqlite_connection()
-    cur = conn.cursor()
-    try:
-        cur.execute("""
-        WITH formatted_expenses AS 
-        (SELECT amount, 
-            SUBSTR(purchase_date, -4) || '-' || SUBSTR('0' || SUBSTR(purchase_date, 1, INSTR(purchase_date, '/') - 1), -2) || '-' || SUBSTR('0' || SUBSTR(purchase_date, INSTR(purchase_date, '/') + 1, INSTR(SUBSTR(purchase_date, INSTR(purchase_date, '/') + 1), '/') - 1), -2) AS formatted_date FROM expenses)
-            SELECT strftime('%Y-%W', formatted_date) AS week, 
-            ROUND(SUM(amount), 2) AS total_spending
-            FROM formatted_expenses
-            GROUP BY week
-            ORDER BY week;
-        """)
-        rows = cur.fetchall()
-
-        return rows
+                to_char(date, 'IYYY-IW') AS formatted_date FROM expenses
+                WHERE deleted_at IS NULL)
+                SELECT formatted_date AS week, 
+                ROUND(SUM(amount), 2) AS total_spending
+                FROM formatted_expenses
+                GROUP BY week
+                ORDER BY week;
+            """)
+            rows = await cur.fetchall()
     
-    finally:
-        conn.close()
-
-def get_monthly_spending_breakdown_by_category():
-    conn = get_sqlite_connection()
-    cur = conn.cursor()
-    try:
-       
-        cur.execute("""
-            WITH formatted_expenses AS 
-                (SELECT 
-                    amount, 
-                    category, 
-                    SUBSTR(purchase_date, -4) || '-' 
-                    || SUBSTR('0' || SUBSTR(purchase_date, 1, INSTR(purchase_date, '/') - 1), -2) || '-' 
-                    || SUBSTR('0' || SUBSTR(purchase_date, INSTR(purchase_date, '/') + 1, INSTR(SUBSTR(purchase_date, INSTR(purchase_date, '/') + 1), '/') - 1), -2) 
-                AS formatted_date FROM expenses) 
-
-            SELECT 
-                strftime('%Y-%m', formatted_date) AS month, 
-                category, 
-                ROUND(SUM(amount), 2) AS total_spending 
-            FROM formatted_expenses 
-            GROUP BY month, category 
-            ORDER BY month, total_spending DESC;
-        """)
-        rows = cur.fetchall()
-        
-        return rows
-    finally:
-            conn.close()
-
-def get_overall_category_expense_proportions():
-    conn = get_sqlite_connection()
-    cur = conn.cursor()
-    try:
-       
-        cur.execute("""
-            SELECT 
-                category, 
-                ROUND(SUM(amount), 2) AS total_spending, 
-                ROUND(100.0 * SUM(amount) / (SELECT SUM(amount) FROM expenses), 2) AS percentage 
-            FROM expenses 
-            GROUP BY category 
-            ORDER BY total_spending DESC;
-            """)
-        rows = cur.fetchall()
-        
-        return rows
-    finally:
-        conn.close()
-
-def get_transaction_frequency_vs_avg_spend_size_by_month():
-    conn = get_sqlite_connection()
-    cur = conn.cursor()
-    try:
+            return rows
+        except Error:
+            logger.exception("Failed to fetch weekly total spending trend")
+            raise
             
-        cur.execute("""
-            WITH formatted_expenses 
-                AS (SELECT 
-                        amount, 
-                        SUBSTR(purchase_date, -4) || '-' 
-                        || SUBSTR('0' || SUBSTR(purchase_date, 1, INSTR(purchase_date, '/') - 1), -2) || '-' 
-                        || SUBSTR('0' || SUBSTR(purchase_date, INSTR(purchase_date, '/') + 1, INSTR(SUBSTR(purchase_date, INSTR(purchase_date, '/') + 1), '/') - 1), -2) AS formatted_date 
-                    FROM expenses) 
 
-            SELECT 
-                strftime('%Y-%m', formatted_date) AS month,
-                COUNT(*) AS transaction_count, 
-                ROUND(AVG(amount), 2) AS avg_transaction_amount 
-            FROM formatted_expenses 
-            GROUP BY month 
-            ORDER BY month;
+async def get_monthly_spending_breakdown_by_category(conn):
+    async with conn.cursor() as cur:
+        try:
+            await cur.execute("""
+               WITH formatted_expenses AS 
+                    (SELECT 
+                        amount, 
+                        category_id, 
+                        to_char(date, 'YYYY-mm')
+                    AS formatted_date FROM expenses
+                    WHERE deleted_at IS NULL) 
+
+                SELECT 
+                    fe.formatted_date AS month, 
+                    cat.name AS category, 
+                    ROUND(SUM(fe.amount), 2) AS total_spending 
+                FROM formatted_expenses fe
+				JOIN categories cat 
+				ON fe.category_id = cat.category_id
+                GROUP BY month, category 
+                ORDER BY month, total_spending DESC;
             """)
-        rows = cur.fetchall()
-        
-        return rows
-    finally:
-        conn.close()
+            rows = await cur.fetchall()
+
+            return rows
+        except Error:
+            logger.exception("Failed to fetch monthly spending breakdown by category")
+            raise
+
+async def get_overall_category_expense_proportions(conn):
+    async with conn.cursor() as cur:
+        try:
+            await cur.execute("""
+                SELECT 
+		        cat.name AS category, 
+		        ROUND(SUM(exp.amount), 2) AS total_spending, 
+		        ROUND(100.0 * SUM(exp.amount) / (SELECT SUM(amount) FROM expenses), 2) AS percentage 
+                FROM expenses exp
+                JOIN categories cat 
+                ON exp.category_id = cat.category_id
+                WHERE exp.deleted_at IS NULL
+                GROUP BY category 
+                ORDER BY total_spending DESC;
+                """)
+            rows = await cur.fetchall()
+
+            return rows
+        except Error:
+            logger.exception("Failed to fetch overall category expense proportions")
+            raise
+
+async def get_transaction_frequency_vs_avg_spend_size_by_month(conn):
+    async with conn.cursor() as cur:
+        try:
+            await cur.execute("""
+                WITH formatted_expenses 
+                    AS (SELECT 
+                            amount, 
+                             to_char(date, 'YYYY-mm') AS formatted_date 
+                        FROM expenses WHERE deleted_at IS NULL) 
+
+                SELECT 
+                    formatted_date AS month,
+                    COUNT(*) AS transaction_count, 
+                    ROUND(AVG(amount), 2) AS avg_transaction_amount 
+                FROM formatted_expenses 
+                GROUP BY month 
+                ORDER BY month;
+                """)
+            rows = await cur.fetchall()
+
+            return rows
+        except Error:
+            logger.exception("Failed to fetch transaction frequency vs average spend size by month")
+            raise
     #Transaction Frequency vs. Average Spend Size by Month
 ###### MONITORING
 
-def get_conversations(limit=10):
-    conn = get_pg_connection()
-    cur = conn.cursor()
-    try:
-        
-        cur.execute(
-            """
-            SELECT id, question, answer, model,
-                   instructions, prompt,
-                   prompt_tokens, completion_tokens, total_tokens,
-                   response_time, cost, timestamp
-            FROM conversations
-            ORDER BY timestamp DESC
-            LIMIT %s
-            """,
-            (limit,),
-        )
-        rows = cur.fetchall()
-    finally:
-        conn.close()
+async def get_conversations(conn, limit=10):
+    async with conn.cursor() as cur:
+        try:
+            await cur.execute(
+                """
+                SELECT conversation_id, question, answer, model,
+                       instructions, prompt,
+                       prompt_tokens, completion_tokens, total_tokens,
+                       response_time, cost, timestamp
+                FROM conversations
+                ORDER BY timestamp DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            rows = await cur.fetchall()
+        except Error:
+            logger.exception("Failed to fetch conversations")
+            raise
 
     return [row_to_record(row) for row in rows]
 
 
-def get_stats():
-    conn = get_pg_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("""
+async def get_stats(conn):
+    async with conn.cursor() as cur:
+        try:
+            await cur.execute("""
                 SELECT 
                     COUNT(*),
                     AVG(response_time),
@@ -182,9 +184,10 @@ def get_stats():
                     AVG(total_tokens)
                 FROM conversations
             """)
-            row = cur.fetchone()
-    finally:
-        conn.close()
+            row = await cur.fetchone()
+        except Error:
+            logger.exception("Failed to fetch conversation stats")
+            raise
 
     return Stats(
         total=row[0],
@@ -193,40 +196,33 @@ def get_stats():
         avg_tokens=row[3]
     )
 
-def get_relevance_stats():
-    conn = get_pg_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("""
+async def get_relevance_stats(conn):
+    async with conn.cursor as cur:
+        try:
+            await cur.execute("""
                 SELECT relevance, COUNT(*)
                 FROM feedback
                 WHERE source = 'judge'
                 GROUP BY relevance
             """)
-            rows = cur.fetchall()
-    finally:
-        conn.close()
+            rows = await cur.fetchall()
+        except Error:
+            logger.exception("Failed to fetch relevance stats")
+            raise
     return dict(rows)
 
-def get_user_feedback_stats():
-    conn = get_pg_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("""
+async def get_user_feedback_stats(conn):
+    async with conn.cursor as cur:
+        try:
+            await cur.execute("""
                 SELECT
                     SUM(CASE WHEN score > 0 THEN 1 ELSE 0 END),
                     SUM(CASE WHEN score < 0 THEN 1 ELSE 0 END)
                 FROM feedback
                 WHERE source = 'user'
             """)
-            row = cur.fetchone()
-    finally:
-        conn.close()
+            row = await cur.fetchone()
+        except Error:
+            logger.exception("Failed to fetch user feedback stats")
+            raise
     return row
-
-if __name__ == "__main__":
-    records = get_conversations()
-    for record in records:
-        print(record)
-
-    

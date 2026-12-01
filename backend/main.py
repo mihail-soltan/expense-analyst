@@ -2,9 +2,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.logger import logger
 from psycopg_pool import AsyncConnectionPool
-from routers import rag, auth
+from routers import rag, auth, report
 from core.config import settings
-
+from core.logging_config import setup_logging
 dev_host = "0.0.0.0"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -19,6 +19,9 @@ app = FastAPI(lifespan=lifespan)
 
 app.include_router(rag.router)
 app.include_router(auth.router)
+app.include_router(report.router)
+
+setup_logging()
 
 @app.get("/")
 def root():

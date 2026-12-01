@@ -19,8 +19,6 @@ from services.user import authenticate_user, register_user
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post("/login", response_model=Token)
-
-@router.post("/login", response_model=Token)
 async def login_for_access_token(
     form_data: OAuth2PasswordRequestForm = Depends(),
     conn: AsyncConnection = Depends(get_db_connection),

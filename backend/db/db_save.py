@@ -1,11 +1,14 @@
+import logging
+from psycopg import Error
 from datetime import datetime
 from db.db_init import get_pg_connection, get_sqlite_connection, DB_TIMEZONE
 from psycopg.types.json import Json
 import pandas as pd
 
+logger = logging.getLogger(__name__)
+
 async def save_conversation(conn, user_id, workspace_id, record, question):
     timestamp = datetime.now(DB_TIMEZONE)
-    print(record)
     try:
         async with conn.cursor() as cur:
             await cur.execute(
@@ -38,17 +41,17 @@ async def save_conversation(conn, user_id, workspace_id, record, question):
             conversation_id = await cur.fetchone()
             conversation_id = conversation_id[0]
             return conversation_id
-    except Exception as e:
-        print(e)
+    except Error:
+        logger.exception("Failed to save the conversation ")
+        raise
 
-def save_feedback(conversation_id, source, relevance=None,
+async def save_feedback(conn, conversation_id, source, relevance=None,
                   explanation=None, score=None):
     timestamp = datetime.now(DB_TIMEZONE)
 
-    conn = get_pg_connection()
     try:
-        with conn.cursor() as cur:
-            cur.execute(
+        async with conn.cursor() as cur:
+           await cur.execute(
                 """
                 INSERT INTO feedback (
                     conversation_id, source, relevance,
@@ -60,9 +63,10 @@ def save_feedback(conversation_id, source, relevance=None,
                 (conversation_id, source, relevance,
                  explanation, score, timestamp),
             )
-        conn.commit()
-    finally:
-        conn.close()
+        return {"status": "ok", "message": "feedback saved successfully"}
+    except Error:
+        logger.exception("Failed to save the feedback ")
+        raise
 
 def save_expenses_to_sqlite(csv_path):
     conn = get_sqlite_connection("file:expenses.db")

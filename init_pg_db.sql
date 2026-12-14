@@ -192,23 +192,34 @@ CREATE POLICY workspace_categories_policy
         )
     );
 
-CREATE POLICY user_workspaces_policy
-    ON workspaces
+CREATE POLICY user_workspaces_select_policy
+    ON workspaces FOR SELECT
     TO app_user
     USING (
         EXISTS (
             SELECT 1
             FROM workspace_members
             WHERE workspace_members.workspace_id = workspaces.workspace_id
-            AND workspace_members.user_id  = NULLIF(current_setting('rls.user_id', true), '')::integer
+              AND workspace_members.user_id = NULLIF(current_setting('rls.user_id', true), '')::integer
         )
+    );
+
+CREATE POLICY user_workspaces_insert_policy
+    ON workspaces FOR INSERT
+    TO app_user
+    WITH CHECK (
+        owner_id = NULLIF(current_setting('rls.user_id', true), '')::integer
     );
 
 CREATE POLICY workspace_members_policy
     ON workspace_members
     TO app_user
     USING (
-        workspace_id = NULLIF(current_setting('rls.workspace_id', true), '')::integer
+        user_id = NULLIF(current_setting('rls.user_id', true), '')::integer
+        OR workspace_id = NULLIF(current_setting('rls.workspace_id', true), '')::integer
+    )
+    WITH CHECK (
+        user_id = NULLIF(current_setting('rls.user_id', true), '')::integer
     );
 
 CREATE POLICY users_policy

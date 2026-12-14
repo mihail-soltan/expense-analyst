@@ -58,11 +58,11 @@ export function Chat() {
     setLoading(true);
 
     try {
-      const response = await askRagAssistant(activeWorkspaceId, trimmed);
-      const assistantMsg: ChatMessage = {
+        const answerText = await askRagAssistant(activeWorkspaceId, trimmed);
+        const assistantMsg: ChatMessage = {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: response.answer,
+        content: answerText || "(Empty response from assistant)",
         timestamp: formatTime(),
       };
       setMessages((prev) => [...prev, assistantMsg]);

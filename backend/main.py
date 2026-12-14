@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from psycopg_pool import AsyncConnectionPool
-from routers import rag, auth, report
+from routers import rag, auth, report, workspaces
 from core.config import settings
 from core.logging_config import setup_logging
 
@@ -38,7 +38,7 @@ origins = [
 app.include_router(rag.router)
 app.include_router(auth.router)
 app.include_router(report.router)
-
+app.include_router(workspaces.router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,

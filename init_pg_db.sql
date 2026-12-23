@@ -211,23 +211,26 @@ CREATE POLICY user_workspaces_insert_policy
         owner_id = NULLIF(current_setting('rls.user_id', true), '')::integer
     );
 
-CREATE POLICY workspace_members_policy
-    ON workspace_members
+CREATE POLICY workspace_members_select_policy
+    ON workspace_members FOR SELECT
     TO app_user
     USING (
         user_id = NULLIF(current_setting('rls.user_id', true), '')::integer
-        OR workspace_id = NULLIF(current_setting('rls.workspace_id', true), '')::integer
-    )
+    );
+CREATE POLICY workspace_members_insert_policy
+    ON workspace_members FOR INSERT
+    TO app_user
     WITH CHECK (
         user_id = NULLIF(current_setting('rls.user_id', true), '')::integer
     );
 
-CREATE POLICY users_policy
-	ON users
-	TO app_user
-	USING (
-		user_id = NULLIF(current_setting('rls.user_id', true), '')::integer
-	)
+CREATE POLICY select_user_policy 
+    ON users FOR SELECT
+    TO app_user
+    USING (
+        user_id = NULLIF(current_setting('rls.user_id', true), '')::integer
+    )
+
 
 ALTER TABLE expenses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE incomes ENABLE ROW LEVEL SECURITY;
@@ -344,3 +347,100 @@ $$;
 
 REVOKE ALL ON FUNCTION rotate_refresh_token(TEXT, TEXT, TIMESTAMPTZ) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION rotate_refresh_token(TEXT, TEXT, TIMESTAMPTZ) TO app_user;
+
+CREATE OR REPLACE FUNCTION register_user(
+    p_username TEXT,
+    p_email TEXT,
+    p_password_hash TEXT
+)
+RETURNS TABLE (
+    user_id INTEGER,
+    username TEXT,
+    email TEXT
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    INSERT INTO users (username, email, password_hash)
+    VALUES (p_username, p_email, p_password_hash)
+    RETURNING user_id, username, email;
+$$;
+
+REVOKE ALL ON FUNCTION register_user(TEXT, TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION register_user(TEXT, TEXT, TEXT) TO app_user;
+
+CREATE OR REPLACE FUNCTION get_workspace_members(p_workspace_id INTEGER)
+RETURNS TABLE (
+    user_id INTEGER,
+    username TEXT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_caller_id INTEGER := NULLIF(current_setting('rls.user_id', true), '')::integer;
+BEGIN
+    IF v_caller_id IS NULL THEN
+        RETURN;
+    END IF;
+
+    -- verify caller belongs to this workspace before leaking any usernames
+    IF NOT EXISTS (
+        SELECT 1
+        FROM workspace_members wm
+        WHERE wm.workspace_id = p_workspace_id
+          AND wm.user_id = v_caller_id
+    ) THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT u.user_id, u.username
+    FROM workspace_members wm
+    JOIN users u ON u.user_id = wm.user_id
+    WHERE wm.workspace_id = p_workspace_id
+    ORDER BY u.username;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION get_workspace_members(INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION get_workspace_members(INTEGER) TO app_user;
+
+CREATE OR REPLACE FUNCTION get_user_workspaces()
+RETURNS TABLE(
+    workspace_id INTEGER,
+    name TEXT,
+    owner_id INTEGER,
+    created_at TIMESTAMP,
+    deleted_at TIMESTAMP
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_caller_id INTEGER := NULLIF(current_setting('rls.user_id', true), '')::integer;
+BEGIN
+    IF v_caller_id IS NULL THEN
+        RETURN;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+        FROM workspace_members wm
+        JOIN workspaces w
+        ON wm.workspace_id = w.workspace_id
+        WHERE wm.user_id = v_caller_id
+    ) THEN
+        RETURN;
+    END IF;
+    RETURN QUERY
+    SELECT * FROM workspaces w
+    JOIN workspace_members wm
+    ON wm.workspace_id = w.workspace_id
+    WHERE wm.user_id = v_caller_id;
+END;
+$$;
+REVOKE ALL ON FUNCTION get_user_workspaces() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION get_user_workspaces() TO app_user;

@@ -29,19 +29,15 @@ async def authenticate_user(conn, username, password):
 async def register_user(conn, user_data):
     hashed_password = hash_password(user_data.password)
     try:
-        
-        async with conn.cursor() as cur:
-            await cur.execute(
-                "INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s) RETURNING user_id, username, email",
-                (user_data.username, user_data.email, hashed_password)
-            )
-            result = await cur.fetchone()
-            await conn.commit()
-            return {
+        async with conn.transaction():
+            async with conn.cursor() as cur:
+                await cur.execute("SELECT * FROM register_user(%s, %s, %s)",(user_data.username, user_data.email, hashed_password))
+                result = await cur.fetchone()
+                return {
                 "id": result[0],
                 "username": result[1],
                 "email": result[2]
-            }
+                }
     
     except UniqueViolation as e:
         await conn.rollback()
